@@ -1,0 +1,14 @@
+{
+  "name": "DeerID Field Monitor",
+  "short_name": "DeerID",
+  "description": "Off-grid wildlife monitoring and hog alerts",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101210",
+  "theme_color": "#101210",
+  "icons": [
+    {"src": "/icons/deerid-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icons/deerid-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}
