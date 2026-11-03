@@ -160,7 +160,7 @@ class DashboardHttpAdapterTests(unittest.TestCase):
         self.assertIn('id="workspace-shell"', html)
         self.assertNotIn("sessionStorage", html + app_js)
         self.assertNotIn("<script>", html)
-        self.assertIn('<script src="/app.js?v=22" defer></script>', html)
+        self.assertIn('<script src="/app.js?v=23" defer></script>', html)
         self.assertIn('id="24h-photos"', html)
         self.assertIn('id="7d-photos"', html)
         self.assertIn("processOverview.last_24_hours", app_js)

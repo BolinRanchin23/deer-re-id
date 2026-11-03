@@ -19,6 +19,7 @@ from .catalog import (
 )
 from .gate1b import normalize_prediction, triage_prediction
 from .hd_request_worker import run_worker as run_hd_request_worker
+from .web_push import run_worker as run_hog_push_worker
 
 DEFAULT_MODEL = "gpt-4o-mini-2024-07-18"
 OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
@@ -31,7 +32,10 @@ PROMPT = (
     "is the best event-level deer species, or unknown for mixed or ambiguous species. "
     "visible_antler=yes or probable_male=yes means at least one animal has positive evidence. "
     "A lack of visible antlers never proves female: use unknown when any head is not fully "
-    "assessable. Axis deer have a spotted coat and may also be called chital. Return only JSON."
+    "assessable. Axis deer have a spotted coat and may also be called chital. "
+    "hog_present=yes when at least one feral hog, wild pig, or boar is visibly present; use "
+    "unknown rather than no when an animal could be a hog but is too distant, obscured, or blurry. "
+    "Hog evidence is independent of the event-level deer species field. Return only JSON."
 )
 
 SCHEMA = {
@@ -51,6 +55,7 @@ SCHEMA = {
         "lighting": {"type": "string", "enum": ["day_color", "night_ir", "unknown"]},
         "mixed_group": {"type": "boolean"},
         "all_animals_assessed": {"type": "boolean"},
+        "hog_present": {"type": "string", "enum": ["yes", "no", "unknown"]},
         "reason": {"type": "string", "maxLength": 300},
     },
     "required": [
@@ -62,6 +67,7 @@ SCHEMA = {
         "lighting",
         "mixed_group",
         "all_animals_assessed",
+        "hog_present",
         "reason",
     ],
     "additionalProperties": False,
@@ -114,6 +120,12 @@ def handle_cron(
                 "error": "HD request batch incomplete",
                 "hd_requests": hd_requests,
             }
+    try:
+        result["hog_push"] = run_hog_push_worker(environ, limit=20)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        # Delivery remains durable in the outbox and retries on the next cron.
+        # A push-provider outage must never roll back classification or HD submission.
+        result["hog_push"] = {"ok": False, "configured": True, "sent": 0, "failed": 1, "permanent": 0}
     return 200, result
 
 
@@ -229,7 +241,7 @@ def run_worker(
     if not isinstance(claim, Mapping) or not claim.get("ok"):
         raise RuntimeError("Gate 1B claim response is invalid")
     if claim.get("empty"):
-        return {"ok":True,"pending":0,"recorded":0,"failed":0,"likely_male":0,"uncertain":0,"female_candidate":0}
+        return {"ok":True,"pending":0,"recorded":0,"failed":0,"likely_male":0,"uncertain":0,"female_candidate":0,"hogs":0}
     pending=claim.get("items");claim_token=claim.get("claim_token")
     if not isinstance(pending, list) or len(pending) > bounded_limit or not isinstance(claim_token,str):
         raise RuntimeError("Gate 1B claim response is invalid")
@@ -241,6 +253,7 @@ def run_worker(
     )
     rows: list[dict[str, Any]] = []
     counts = {"likely_male": 0, "uncertain": 0, "female_candidate": 0}
+    hog_count = 0
     failed_count = 0
     for offset,item in enumerate(pending):
         if deadline is not None and clock() >= deadline - 30.0:
@@ -265,6 +278,8 @@ def run_worker(
             continue
         triage = triage_prediction(prediction)
         counts[triage] += 1
+        if prediction["hog_present"] == "yes":
+            hog_count += 1
         rows.append(
             {
                 "media_id": item["media_id"],
@@ -278,8 +293,9 @@ def run_worker(
                 "animal_count": prediction["animal_count"],
                 "mixed_group": prediction["mixed_group"],
                 "all_animals_assessed": prediction["all_animals_assessed"],
+                "hog_present": prediction["hog_present"],
                 "triage_class": triage,
-                "hd_recommended": triage == "likely_male",
+                "hd_recommended": triage == "likely_male" or prediction["hog_present"] == "yes",
                 "model_failure": False,
                 "reason": prediction["reason"],
                 "raw_output": prediction,
@@ -297,6 +313,7 @@ def run_worker(
         "recorded": recorded,
         "failed": failed_count,
         **counts,
+        "hogs": hog_count,
     }
 
 

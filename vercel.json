@@ -84,6 +84,10 @@
     "api/hd_requests.py": {
       "maxDuration": 60,
       "excludeFiles": "{tests/**,custom_components/**,**/__pycache__/**}"
+    },
+    "api/push_subscription.py": {
+      "maxDuration": 10,
+      "excludeFiles": "{tests/**,custom_components/**,**/__pycache__/**}"
     }
   },
   "crons": [
@@ -100,6 +104,19 @@
         {"key": "Referrer-Policy", "value": "no-referrer"},
         {"key": "X-Content-Type-Options", "value": "nosniff"},
         {"key": "X-Frame-Options", "value": "DENY"}
+      ]
+    },
+    {
+      "source": "/sw.js",
+      "headers": [
+        {"key": "Cache-Control", "value": "no-cache, no-store, must-revalidate"},
+        {"key": "Service-Worker-Allowed", "value": "/"}
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        {"key": "Content-Type", "value": "application/manifest+json"}
       ]
     }
   ]

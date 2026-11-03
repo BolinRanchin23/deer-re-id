@@ -22,6 +22,7 @@ def normalize_prediction(value: Mapping[str, Any]) -> dict[str, Any]:
         "lighting",
         "mixed_group",
         "all_animals_assessed",
+        "hog_present",
         "reason",
     }
     if set(value) != required:
@@ -38,6 +39,8 @@ def normalize_prediction(value: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("head_visibility is invalid")
     if value["lighting"] not in LIGHTING:
         raise ValueError("lighting is invalid")
+    if value["hog_present"] not in TERNARY:
+        raise ValueError("hog_present is invalid")
     if not isinstance(value["mixed_group"], bool) or not isinstance(
         value["all_animals_assessed"], bool
     ):
@@ -55,7 +58,7 @@ def normalize_prediction(value: Mapping[str, Any]) -> dict[str, Any]:
 
 def triage_prediction(prediction: Mapping[str, Any]) -> str:
     """Return a prioritization class; suppression remains a separate validated policy."""
-    if (
+    if prediction.get("species") in TARGET_SPECIES and (
         prediction.get("visible_antler") == "yes"
         or prediction.get("probable_male") == "yes"
     ):

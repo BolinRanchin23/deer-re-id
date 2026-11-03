@@ -163,7 +163,7 @@ class MemoryCatalog:
     def read_gate1b_metrics(self):
         return {
             "model_name": "OpenAI-GPT-4o-mini-Vision",
-            "model_version": "gpt-4o-mini-2024-07-18@prompt-2026-08-12.1",
+            "model_version": "gpt-4o-mini-2024-07-18@prompt-2026-11-03.1",
             "predictions": 0,
             "likely_male": 0,
             "uncertain": 0,
@@ -191,6 +191,17 @@ class MemoryCatalog:
             "hd_available_24h": 2,
             "as_of": "2026-08-12T01:00:00Z",
         }
+
+    def read_hog_alerts(self, limit=20):
+        return [{
+            "id": 9,
+            "media_id": "11111111-1111-4111-8111-111111111111",
+            "captured_at": "2026-11-03T03:00:00Z",
+            "created_at": "2026-11-03T03:01:00Z",
+            "camera_name": "North Camera",
+            "location_name": "North Feeder",
+            "hd_request_status": "submitted",
+        }][:limit]
 
     def read_automation_audit(self, limit=120):
         return [{"automation_event_id": 8, "media_id": "11111111-1111-4111-8111-111111111111", "action": "auto_suppress_female", "captured_at": "2026-08-08T12:00:00Z", "created_at": "2026-08-08T12:01:00Z", "camera_name": "North Ridge", "prediction": {"species_label": "whitetail", "visible_antler": "no", "probable_male": "no", "head_visibility": "full", "triage_class": "female_candidate", "reason": "clear antlerless deer"}, "human_verdict": None, "human_note": None}]
@@ -594,6 +605,7 @@ class PrivateLibraryTests(unittest.TestCase):
             "SUPABASE_URL": "https://project.supabase.co",
             "SUPABASE_SECRET_KEY": "secret",
             "NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN": "pk.mapbox-browser-token",
+            "VAPID_PUBLIC_KEY": "B" + "a" * 86,
         }
 
     def test_open_prototype_library_still_requires_server_configuration(self):
@@ -630,6 +642,9 @@ class PrivateLibraryTests(unittest.TestCase):
         self.assertEqual(payload["pipeline_health"]["overall"], "healthy")
         self.assertEqual(len(payload["pipeline_health"]["stages"]), 7)
         self.assertEqual(payload["automation_audit"][0]["action"], "auto_suppress_female")
+        self.assertEqual(payload["hog_alerts"][0]["location_name"], "North Feeder")
+        self.assertRegex(payload["hog_alerts"][0]["preview_url"], r"^/api/library_preview\?token=")
+        self.assertEqual(payload["vapid_public_key"], "B" + "a" * 86)
         self.assertEqual(payload["hd_review_queue"], [])
         self.assertRegex(payload["automation_audit"][0]["preview_url"], r"^/api/library_preview\?token=")
         self.assertTrue(catalog.operational_stats)
@@ -1160,6 +1175,19 @@ class Gate1ReviewUiTests(unittest.TestCase):
         self.assertEqual(catalog.automation_labeled, (8, "should_have_requested_hd", "missed buck"))
         self.assertEqual(handle_automation_label(PrivateLibraryTests.environment(), token, "bad", catalog_factory=lambda *_: catalog, epoch_now=1_786_200_000)[0], 404)
         self.assertEqual(handle_automation_label(PrivateLibraryTests.environment(), "forged", "correct", catalog_factory=lambda *_: catalog, epoch_now=1_786_200_000)[0], 404)
+
+    def test_hog_alert_pwa_has_visible_push_and_deep_linked_alert_view(self):
+        html = Path("public/index.html").read_text()
+        app = Path("public/app.js").read_text()
+        service_worker = Path("public/sw.js").read_text()
+        manifest = Path("public/manifest.webmanifest").read_text()
+        self.assertIn('data-view-panel="hogs"', html)
+        self.assertIn('id="enable-hog-notifications"', html)
+        self.assertIn("Notification.requestPermission()", app)
+        self.assertIn("/api/push_subscription", app)
+        self.assertIn("showNotification", service_worker)
+        self.assertIn("/#hogs", service_worker)
+        self.assertIn('"display": "standalone"', manifest)
 
 
 if __name__ == "__main__":

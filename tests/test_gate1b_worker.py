@@ -58,6 +58,7 @@ class FakeAnalyzer:
             "lighting": "day_color",
             "mixed_group": False,
             "all_animals_assessed": True,
+            "hog_present": "no",
             "reason": "Visible axis stag with antlers.",
         }
 
@@ -161,6 +162,7 @@ class Gate1BWorkerTests(unittest.TestCase):
         )
         self.assertEqual(rows[0]["triage_class"], "likely_male")
         self.assertEqual(rows[0]["species_label"], "axis")
+        self.assertEqual(rows[0]["hog_present"], "no")
         self.assertEqual(rows[0]["gate1_assessment_id"], 17)
         analyzer = FakeAnalyzer.instance
         self.assertIsNotNone(analyzer)
@@ -194,6 +196,7 @@ class Gate1BWorkerTests(unittest.TestCase):
                         "lighting": "night_ir",
                         "mixed_group": False,
                         "all_animals_assessed": True,
+                        "hog_present": "no",
                         "reason": "One clear antlerless deer.",
                     })}}],
             }
@@ -216,6 +219,10 @@ class Gate1BWorkerTests(unittest.TestCase):
         self.assertEqual(transport.body["model"], "gpt-4o-mini-2024-07-18")
         self.assertEqual(transport.body["temperature"], 0)
         self.assertEqual(transport.body["response_format"]["type"], "json_schema")
+        self.assertIn(
+            "hog_present",
+            transport.body["response_format"]["json_schema"]["schema"]["required"],
+        )
         self.assertEqual(transport.headers["Authorization"], "Bearer test-openai-key")
 
     def test_openai_client_rejects_missing_key_and_mutable_model_alias(self):

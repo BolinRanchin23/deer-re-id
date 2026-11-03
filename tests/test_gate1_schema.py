@@ -413,6 +413,22 @@ class Gate1SchemaTests(unittest.TestCase):
         self.assertGreaterEqual(sql.count("enable row level security"), 4)
         self.assertGreaterEqual(sql.count("append-only"), 2)
 
+    def test_hog_alerts_are_durable_idempotent_and_push_delivery_is_leased(self):
+        sql = Path(
+            "supabase/migrations/20261103010000_hog_alerts_and_web_push.sql"
+        ).read_text().lower()
+        self.assertIn("add column hog_present", sql)
+        self.assertIn("create table deerid.hog_alerts", sql)
+        self.assertIn("unique (prediction_id)", sql)
+        self.assertIn("unique (media_id)", sql)
+        self.assertIn("create table deerid.web_push_subscriptions", sql)
+        self.assertIn("create table deerid.hog_alert_deliveries", sql)
+        self.assertIn("unique (hog_alert_id, subscription_id)", sql)
+        self.assertIn("deerid_claim_hog_push_batch", sql)
+        self.assertIn("for update skip locked", sql)
+        self.assertIn("gate1b_automatic_hog", sql)
+        self.assertIn("function public.deerid_hog_alerts", sql)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,8 @@ let allPhotosCursor = null;
 let photosRequestController = null;
 let photoFilterTimer = null;
 let automationAudit = [];
+let hogAlerts = [];
+let vapidPublicKey = '';
 let hdReviewQueue = [];
 let hdReviewProgress = {total: 0, completed: 0, remaining: 0};
 let hdReviewRefillInFlight = false;
@@ -126,6 +128,59 @@ async function submitReview(item, action, card) {
     if (!reviewQueue.some(candidate => candidate.id !== item.id)) renderReview(true);
     if (reviewQueue.length < 10 && pendingReviewIds.size === 0) refreshReviewBuffer();
   }
+}
+
+function renderHogAlerts() {
+  const target = $('hog-alert-grid');
+  if (!target) return;
+  target.replaceChildren();
+  $('hog-summary').textContent = `${hogAlerts.length} recent alert${hogAlerts.length === 1 ? '' : 's'}`;
+  hogAlerts.forEach(alert => {
+    const card = document.createElement('article'); card.className = 'card hog-alert-card';
+    const image = document.createElement('img'); image.src = alert.preview_url; image.alt = 'Camera photo with a model-detected hog'; image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
+    const copy = document.createElement('div'); copy.className = 'hog-alert-copy';
+    const title = document.createElement('strong'); title.textContent = alert.location_name || alert.camera_name || 'Unknown feeder';
+    const time = document.createElement('span'); time.textContent = `Captured ${formatDate(alert.captured_at)}`;
+    const camera = document.createElement('span'); camera.textContent = alert.camera_name ? `Camera: ${alert.camera_name}` : 'Camera name unavailable';
+    const hd = document.createElement('span'); hd.textContent = alert.hd_request_status ? `HD request: ${String(alert.hd_request_status).replaceAll('_', ' ')}` : 'HD request queued';
+    copy.append(title, time, camera, hd); card.append(image, copy); target.appendChild(card);
+  });
+  if (!hogAlerts.length) { const empty = document.createElement('div'); empty.className = 'card empty'; empty.textContent = 'No hog alerts have been detected yet.'; target.appendChild(empty); }
+}
+
+function urlBase64ToUint8Array(value) {
+  const padding = '='.repeat((4 - value.length % 4) % 4);
+  const raw = atob((value + padding).replaceAll('-', '+').replaceAll('_', '/'));
+  return Uint8Array.from([...raw].map(character => character.charCodeAt(0)));
+}
+
+async function updateHogNotificationState() {
+  const button = $('enable-hog-notifications'); const status = $('hog-notification-status');
+  if (!button || !status) return;
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { button.disabled = true; status.textContent = 'Push notifications are not supported on this browser.'; return; }
+  if (!vapidPublicKey) { button.disabled = true; status.textContent = 'Push notification delivery is not configured yet.'; return; }
+  if (Notification.permission === 'denied') { button.disabled = true; status.textContent = 'Notifications are blocked in this device’s settings.'; return; }
+  const registration = await navigator.serviceWorker.ready;
+  const subscription = await registration.pushManager.getSubscription();
+  if (subscription) { button.disabled = true; button.textContent = 'Notifications enabled'; status.textContent = 'This device will receive new hog alerts.'; return; }
+  button.disabled = false; button.textContent = 'Enable notifications';
+  status.textContent = Notification.permission === 'granted' ? 'Tap to finish enabling hog alerts.' : 'Tap to allow hog alerts on this device.';
+}
+
+async function enableHogNotifications() {
+  const button = $('enable-hog-notifications'); const status = $('hog-notification-status');
+  button.disabled = true; status.textContent = 'Enabling notifications…';
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') { status.textContent = 'Notifications were not enabled. In-app hog alerts remain available here.'; return; }
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) subscription = await registration.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(vapidPublicKey)});
+    const response = await fetch('/api/push_subscription', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(subscription.toJSON())});
+    const data = await response.json().catch(() => ({ok: false}));
+    if (!response.ok || !data.ok) throw new Error('This device could not be registered for hog alerts.');
+    await updateHogNotificationState();
+  } catch (error) { button.disabled = false; status.textContent = error.message || 'Notifications could not be enabled.'; }
 }
 
 function setHealth(value) {
@@ -1095,12 +1150,13 @@ function renderActiveImageView() {
   if (activeView === 'photos') renderFilteredPhotos();
   else if (activeView === 'review') renderReview();
   else if (activeView === 'audit') renderAutomationAudit();
+  else if (activeView === 'hogs') renderHogAlerts();
   else if (activeView === 'hdreview') renderHDReview();
   else if (activeView === 'deer') renderDeerProfiles();
 }
 
 function showView(name) {
-  const allowed = ['overview', 'review', 'audit', 'hdreview', 'deer', 'cameras', 'photos'];
+  const allowed = ['overview', 'review', 'audit', 'hdreview', 'hogs', 'deer', 'cameras', 'photos'];
   if (name === 'review') name = 'overview';
   if (!allowed.includes(name)) name = 'overview';
   activeView = name;
@@ -1124,6 +1180,7 @@ function updateCatalogViews(renderReviewView = true) {
     'review-count': actionable,
     'camera-count': cameras.length,
     'review-nav-count': actionable,
+    'hog-nav-count': hogAlerts.length,
     'deer-nav-count': profiles.length,
     'camera-nav-count': cameras.length,
     'photo-nav-count': total
@@ -1154,6 +1211,8 @@ async function fetchLibrary(options = {}) {
   pipelineHealth = data.pipeline_health && typeof data.pipeline_health === 'object' ? data.pipeline_health : {};
   if (pipelineHealth.overall) setHealth(pipelineHealth.overall);
   automationAudit = Array.isArray(data.automation_audit) ? data.automation_audit : [];
+  hogAlerts = Array.isArray(data.hog_alerts) ? data.hog_alerts : [];
+  vapidPublicKey = typeof data.vapid_public_key === 'string' ? data.vapid_public_key : '';
   hdReviewProgress = data.hd_review_progress && typeof data.hd_review_progress === 'object'
     ? data.hd_review_progress : {total: hdReviewQueue.length, completed: 0, remaining: hdReviewQueue.length};
   mapboxToken = typeof data.mapbox_access_token === 'string' ? data.mapbox_access_token : '';
@@ -1187,6 +1246,9 @@ function selectHDReviewQueue(button) {
 }
 
 async function initialize() {
+  if ('serviceWorker' in navigator) {
+    try { await navigator.serviceWorker.register('/sw.js'); } catch (_) { /* In-app alerts still work without push. */ }
+  }
   document.querySelectorAll('dialog button[value="cancel"]').forEach(button=>button.addEventListener('click',()=>button.closest('dialog').close()));
   document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
   const closeOtherMenus=()=>document.querySelectorAll('.other-toggle').forEach(toggle=>{toggle.setAttribute('aria-expanded','false');const menu=$(toggle.getAttribute('aria-controls'));if(menu)menu.hidden=true;});
@@ -1196,6 +1258,7 @@ async function initialize() {
   document.querySelectorAll('[data-open-view]').forEach(button => button.addEventListener('click', () => showView(button.dataset.openView)));
   ['photo-date-from','photo-date-to','photo-time-of-day','photo-hour-from','photo-hour-to','camera-filter','photo-species','photo-male-antler','photo-profile-status','photo-identity-status','photo-variant','photo-sort'].forEach(id=>$(id).addEventListener('change',schedulePhotoQuery));
   $('photos-load-more').addEventListener('click',()=>fetchAllPhotos(true).catch(error=>showError(error.message)));
+  $('enable-hog-notifications').addEventListener('click', enableHogNotifications);
   $('photo-reset').addEventListener('click',()=>{['photo-date-from','photo-date-to','photo-hour-from','photo-hour-to','camera-filter','photo-species','photo-male-antler','photo-profile-status','photo-identity-status','photo-variant'].forEach(id=>{$(id).value='';});$('photo-time-of-day').value='all';$('photo-sort').value='newest';schedulePhotoQuery();});
   $('hd-location-filter').addEventListener('change',()=>refillHDReviewQueue(true));
   document.querySelectorAll('[data-hd-queue]').forEach((button,index,buttons)=>{button.addEventListener('click',()=>selectHDReviewQueue(button));button.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight'].includes(event.key))return;event.preventDefault();const direction=event.key==='ArrowRight'?1:-1;const next=buttons[(index+direction+buttons.length)%buttons.length];next.focus();selectHDReviewQueue(next);});});
@@ -1211,6 +1274,7 @@ async function initialize() {
   const failures = results.filter(result => result.status === 'rejected');
   if (failures.length) showError(failures.map(result => result.reason.message).join(' '));
   showView(requestedView || 'overview');
+  updateHogNotificationState().catch(() => {});
   $('loading-line').classList.add('done');
 }
 

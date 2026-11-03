@@ -15,6 +15,7 @@ class Gate1BTriageTests(unittest.TestCase):
                 "lighting": "night_ir",
                 "mixed_group": True,
                 "all_animals_assessed": False,
+                "hog_present": "unknown",
                 "reason": "One buck is visible; another deer is obscured.",
             }
         )
@@ -31,6 +32,7 @@ class Gate1BTriageTests(unittest.TestCase):
                 "lighting": "day_color",
                 "mixed_group": False,
                 "all_animals_assessed": False,
+                "hog_present": "unknown",
                 "reason": "Head is partly hidden.",
             }
         )
@@ -49,6 +51,7 @@ class Gate1BTriageTests(unittest.TestCase):
                 "lighting": "day_color",
                 "mixed_group": False,
                 "all_animals_assessed": True,
+                "hog_present": "unknown",
                 "reason": "One clearly visible antlerless deer.",
             }
         )
@@ -65,6 +68,7 @@ class Gate1BTriageTests(unittest.TestCase):
                 "lighting": "day_color",
                 "mixed_group": False,
                 "all_animals_assessed": True,
+                "hog_present": "unknown",
                 "reason": "No deer is visible.",
             }
         )
@@ -81,10 +85,15 @@ class Gate1BTriageTests(unittest.TestCase):
                 "lighting": "day_color",
                 "mixed_group": False,
                 "all_animals_assessed": True,
+                "hog_present": "yes",
                 "reason": "A hog.",
             }
         )
         self.assertEqual(triage_prediction(non_target), "uncertain")
+        self.assertEqual(non_target["hog_present"], "yes")
+        self.assertEqual(
+            triage_prediction({**non_target, "probable_male": "yes"}), "uncertain"
+        )
         with self.assertRaises(ValueError):
             normalize_prediction({"species": "whitetail"})
 
@@ -102,6 +111,7 @@ class Gate1BTriageTests(unittest.TestCase):
                     "lighting": "day_color",
                     "mixed_group": False,
                     "all_animals_assessed": True,
+                    "hog_present": "unknown",
                     "reason": "Two animals.",
                 }
             )

@@ -31,7 +31,7 @@ MAX_LIBRARY_PREVIEW_BYTES = 8 * 1024 * 1024
 GATE1_MODEL_NAME = "SpeciesNet"
 GATE1_MODEL_VERSION = "4.0.3a"
 GATE1B_MODEL_NAME = "OpenAI-GPT-4o-mini-Vision"
-GATE1B_MODEL_VERSION = "gpt-4o-mini-2024-07-18@prompt-2026-08-12.1"
+GATE1B_MODEL_VERSION = "gpt-4o-mini-2024-07-18@prompt-2026-11-03.1"
 _UUID = re.compile(
     r"\A[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\Z"
 )
@@ -127,6 +127,29 @@ class SupabaseCatalog:
 
     def read_operational_stats(self) -> Any:
         return self._rpc("deerid_operational_stats", {})
+
+    def read_hog_alerts(self, limit: int = 20) -> Any:
+        return self._rpc("deerid_hog_alerts", {"p_limit": max(1, min(60, int(limit)))})
+
+    def upsert_web_push_subscription(
+        self, endpoint: str, p256dh: str, auth: str, user_agent: Optional[str] = None
+    ) -> Any:
+        return self._rpc(
+            "deerid_upsert_web_push_subscription",
+            {"p_endpoint": endpoint, "p_p256dh": p256dh, "p_auth": auth, "p_user_agent": user_agent},
+        )
+
+    def disable_web_push_subscription(self, endpoint: str) -> Any:
+        return self._rpc("deerid_disable_web_push_subscription", {"p_endpoint": endpoint})
+
+    def claim_hog_push_batch(self, limit: int = 20) -> Any:
+        return self._rpc("deerid_claim_hog_push_batch", {"p_limit": max(1, min(50, int(limit)))})
+
+    def complete_hog_push_delivery(self, claim_token: str, delivery_id: int) -> Any:
+        return self._rpc("deerid_complete_hog_push_delivery", {"p_claim_token": claim_token, "p_delivery_id": delivery_id})
+
+    def fail_hog_push_delivery(self, claim_token: str, delivery_id: int, error: str, permanent: bool = False) -> Any:
+        return self._rpc("deerid_fail_hog_push_delivery", {"p_claim_token": claim_token, "p_delivery_id": delivery_id, "p_error": error, "p_permanent": permanent})
 
     def read_process_overview(self) -> Any:
         return self._rpc("deerid_process_overview", {})
@@ -444,6 +467,7 @@ def handle_library(
         )
         gate1b = _sanitize_gate1b_metrics(catalog.read_gate1b_metrics())
         stats = _sanitize_operational_stats(catalog.read_operational_stats())
+        hog_alerts = _sanitize_hog_alerts(catalog.read_hog_alerts(20), signing_key, current)
         process_overview = _sanitize_process_overview(catalog.read_process_overview())
         pipeline_health = _sanitize_pipeline_health(catalog.read_pipeline_health())
         automation_audit = _sanitize_auxiliary_media_rows(catalog.read_automation_audit(20), signing_key, current, "automation_event_id")
@@ -475,6 +499,7 @@ def handle_library(
         "pipeline": pipeline,
         "gate1b": gate1b,
         "stats": stats,
+        "hog_alerts": hog_alerts,
         "process_overview": process_overview,
         "pipeline_health": pipeline_health,
         "automation_audit": automation_audit,
@@ -484,6 +509,9 @@ def handle_library(
     mapbox_token = environ.get("NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN", "").strip()
     if _MAPBOX_TOKEN.fullmatch(mapbox_token):
         payload["mapbox_access_token"] = mapbox_token
+    vapid_public_key = environ.get("VAPID_PUBLIC_KEY", "").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{80,120}", vapid_public_key):
+        payload["vapid_public_key"] = vapid_public_key
     return 200, payload
 
 
@@ -1441,6 +1469,39 @@ def _sanitize_profile_gallery(
             raise StorageError("Profile gallery is unavailable")
         safe.update({"media_asset_id": asset_id, "hd_animal_instance_id": instance_id, "bbox": _sanitize_bbox(raw["bbox"]), "crop_recipe": crop_recipe, "preview_url": "/api/library_preview?token=" + _sign_asset_token(asset_id, now + LIBRARY_PREVIEW_SECONDS, key), "reassign_token": _sign_aux_action_token(event_id, "reassign", now + LIBRARY_REVIEW_SECONDS, key), "representative_token": _sign_aux_action_token(event_id, "representative", now + LIBRARY_REVIEW_SECONDS, key)})
         output.append(safe)
+    return output
+
+
+def _sanitize_hog_alerts(value: Any, key: bytes, now: int) -> list[Dict[str, Any]]:
+    if not isinstance(value, list) or len(value) > 20:
+        raise StorageError("Hog alerts are unavailable")
+    output = []
+    for raw in value:
+        if not isinstance(raw, Mapping):
+            raise StorageError("Hog alerts are unavailable")
+        alert_id, media_id = raw.get("id"), raw.get("media_id")
+        if not isinstance(alert_id, int) or isinstance(alert_id, bool) or alert_id < 1 or not isinstance(media_id, str) or _UUID.fullmatch(media_id) is None:
+            raise StorageError("Hog alerts are unavailable")
+        captured_at, created_at = raw.get("captured_at"), raw.get("created_at")
+        if not isinstance(captured_at, str) or not captured_at or len(captured_at) > 64 or not isinstance(created_at, str) or not created_at or len(created_at) > 64:
+            raise StorageError("Hog alerts are unavailable")
+        camera_name, location_name = raw.get("camera_name"), raw.get("location_name")
+        if camera_name is not None and (not isinstance(camera_name, str) or len(camera_name) > 100):
+            raise StorageError("Hog alerts are unavailable")
+        if location_name is not None and (not isinstance(location_name, str) or len(location_name) > 120):
+            raise StorageError("Hog alerts are unavailable")
+        status = raw.get("hd_request_status")
+        if status not in {"queued", "requesting", "submitted", "unknown", "failed", "available"}:
+            raise StorageError("Hog alerts are unavailable")
+        output.append({
+            "id": alert_id,
+            "captured_at": captured_at,
+            "created_at": created_at,
+            "camera_name": camera_name,
+            "location_name": location_name,
+            "hd_request_status": status,
+            "preview_url": "/api/library_preview?token=" + _sign_media_token(media_id, now + LIBRARY_PREVIEW_SECONDS, key),
+        })
     return output
 
 

@@ -7,7 +7,10 @@ name = "reveal-downloader"
 version = "0.1.0"
 description = "Standalone Tactacam Reveal cloud photo downloader"
 requires-python = ">=3.9"
-dependencies = ["Pillow>=10,<12"]
+dependencies = [
+    "Pillow>=10,<12",
+    "pywebpush>=2,<3",
+]
 
 [project.optional-dependencies]
 hd-localization = [
